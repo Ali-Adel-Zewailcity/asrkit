@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asrkit"
+dynamic = ["version"]
+description = "Building blocks for automatic speech recognition: audio I/O, features, HMM/GMM models, decoding, evaluation"
+readme = "README.md"
+requires-python = ">=3.9"
+keywords = ["speech recognition", "asr", "audio", "mfcc", "hmm", "ctc"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+audio = ["soundfile>=0.12"]      # FLAC / OGG / other formats supported by libsndfile
+plot = ["matplotlib>=3.7"]
+all = ["soundfile>=0.12", "matplotlib>=3.7"]
+
+[tool.setuptools.dynamic]
+version = { attr = "asrkit.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["asrkit*"]
+
+[tool.setuptools.package-data]
+asrkit = ["py.typed"]

@@ -1,0 +1,48 @@
+"""Numerically safe log-domain arithmetic.
+
+Long products of probabilities underflow (``0.01 ** 300 == 0.0``), so the HMM algorithms work with
+log-probabilities: products become sums, sums become ``logsumexp``, and ``max`` stays ``max``.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+NEG_INF = -np.inf
+
+
+def safe_log(x):
+    """``log(x)`` with ``log(0) = -inf`` and no warnings."""
+    x = np.asarray(x, dtype=float)
+    with np.errstate(divide="ignore"):
+        return np.log(x)
+
+
+def logsumexp(a, axis=None, keepdims=False):
+    """Stable ``log(sum(exp(a)))``.
+
+    Subtracts the largest term before exponentiating so nothing underflows.
+    If every term is ``-inf`` the result is ``-inf`` (not NaN).
+    """
+    a = np.asarray(a, dtype=float)
+    a_max = np.max(a, axis=axis, keepdims=True)
+    a_max_safe = np.where(np.isfinite(a_max), a_max, 0.0)
+    with np.errstate(divide="ignore"):
+        out = np.log(np.sum(np.exp(a - a_max_safe), axis=axis, keepdims=True)) + a_max_safe
+    if keepdims:
+        return out
+    if axis is None:
+        return float(out.reshape(()))
+    return np.squeeze(out, axis=axis)
+
+
+def log_normalize(log_p, axis=-1):
+    """Normalise log-weights so that ``exp`` of them sums to 1 along ``axis``."""
+    log_p = np.asarray(log_p, dtype=float)
+    return log_p - logsumexp(log_p, axis=axis, keepdims=True)
+
+
+def normalize_rows(M, axis=-1):
+    """Divide by the sum along ``axis`` (rows that sum to 0 are left as 0)."""
+    M = np.asarray(M, dtype=float)
+    s = M.sum(axis=axis, keepdims=True)
+    return np.divide(M, s, out=np.zeros_like(M), where=s > 0)
