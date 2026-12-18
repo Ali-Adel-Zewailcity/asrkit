@@ -1,4 +1,4 @@
-"""CTC output decoding: greedy and prefix beam search (acoustic scores only, no language model)."""
+"""CTC output decoding: greedy, prefix beam search, and prefix beam search fused with a language model."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -6,7 +6,7 @@ from typing import Sequence
 
 import numpy as np
 
-from ..utils.logmath import logsumexp
+from ..sequence.ctc import ctc_log_likelihood
 
 
 def collapse_repeats(ids: Sequence[int], blank: int = 0) -> list[int]:
@@ -61,21 +61,75 @@ def ctc_prefix_beam_search(log_probs, beam_size: int = 10, blank: int = 0, prune
 def ctc_sequence_log_prob(log_probs, labels: Sequence[int], blank: int = 0) -> float:
     """Total log-probability of a label sequence: the sum over all alignments that collapse to it
     (the CTC forward algorithm)."""
+    return ctc_log_likelihood(log_probs, labels, blank)
+
+
+def ctc_prefix_beam_search_lm(log_probs, lm, beam_size: int = 10, blank: int = 0, lm_weight: float = 0.5,
+                              length_bonus: float = 0.0, prune_top_k: int | None = None,
+                              use_end_symbol: bool = True):
+    """Prefix beam search with a text-only language model added at decoding time (shallow fusion).
+
+    The score of a transcript ``y`` is ``log P_ctc(y | X) + lm_weight * log P_lm(y) + length_bonus * |y|``.
+    The language-model term is added every time a prefix is extended by a new label, so it can steer
+    the search; ``length_bonus`` offsets the model's preference for short outputs.  CTC alone scores
+    every frame from the audio, so it has no model of spelling or of which words follow which.
+
+    ``lm`` provides ``log_prob(history, token)`` and (if ``use_end_symbol``) ``end_log_prob(history)``;
+    tokens are the same ids as the columns of ``log_probs``.  Returns ``[(labels, fused_score), ...]``
+    best first.
+    """
     lp = np.asarray(log_probs, dtype=float)
-    ext = [blank]
-    for l in labels:
-        ext += [int(l), blank]
-    S, T = len(ext), len(lp)
-    alpha = np.full((T, S), -np.inf)
-    alpha[0, 0] = lp[0, blank]
-    if S > 1:
-        alpha[0, 1] = lp[0, ext[1]]
-    for t in range(1, T):
-        for s in range(S):
-            terms = [alpha[t - 1, s]]
-            if s >= 1:
-                terms.append(alpha[t - 1, s - 1])
-            if s >= 2 and ext[s] != blank and ext[s] != ext[s - 2]:
-                terms.append(alpha[t - 1, s - 2])
-            alpha[t, s] = logsumexp(np.array(terms)) + lp[t, ext[s]]
-    return float(logsumexp(alpha[-1, -2:])) if S > 1 else float(alpha[-1, -1])
+    if lp.ndim != 2 or lp.shape[0] == 0:
+        raise ValueError("log_probs must be a non-empty (T, V) array")
+    T, V = lp.shape
+    k = prune_top_k or V
+    beams = {(): (0.0, -np.inf)}
+    lm_term = {(): 0.0}                              # lm_weight * log P_lm(prefix) + length_bonus * len(prefix)
+
+    def ext_lm(prefix, c):
+        key = prefix + (c,)
+        if key not in lm_term:
+            lm_term[key] = lm_term[prefix] + lm_weight * lm.log_prob(list(prefix), c) + length_bonus
+        return key
+
+    for t in range(T):
+        nxt = defaultdict(lambda: [-np.inf, -np.inf])
+        for prefix, (pb, pnb) in beams.items():
+            total = np.logaddexp(pb, pnb)
+            for c in np.argsort(lp[t])[::-1][:k]:
+                c = int(c)
+                p = lp[t, c]
+                if c == blank:
+                    nxt[prefix][0] = np.logaddexp(nxt[prefix][0], total + p)
+                    continue
+                last = prefix[-1] if prefix else None
+                new = ext_lm(prefix, c)
+                if c == last:
+                    nxt[new][1] = np.logaddexp(nxt[new][1], pb + p)
+                    nxt[prefix][1] = np.logaddexp(nxt[prefix][1], pnb + p)
+                else:
+                    nxt[new][1] = np.logaddexp(nxt[new][1], total + p)
+        ranked = sorted(nxt.items(), key=lambda kv: -(np.logaddexp(*kv[1]) + lm_term[kv[0]]))[:beam_size]
+        beams = {pre: (v[0], v[1]) for pre, v in ranked}
+    out = []
+    for pre, (pb, pnb) in beams.items():
+        score = float(np.logaddexp(pb, pnb)) + lm_term[pre]
+        if use_end_symbol:
+            score += lm_weight * lm.end_log_prob(list(pre))
+        out.append((list(pre), score))
+    return sorted(out, key=lambda r: -r[1])
+
+
+def rescore_nbest(hypotheses, lm, lm_weight: float = 0.5, length_bonus: float = 0.0, use_end_symbol: bool = True):
+    """Re-rank ``[(labels, acoustic_log_prob), ...]`` with ``acoustic + lm_weight * log P_lm + length_bonus * len``.
+
+    Returns ``[(labels, fused_score), ...]`` best first.
+    """
+    out = []
+    for labels, ac in hypotheses:
+        labels = [int(t) for t in labels]
+        lm_lp = sum(lm.log_prob(labels[:i], t) for i, t in enumerate(labels))
+        if use_end_symbol:
+            lm_lp += lm.end_log_prob(labels)
+        out.append((labels, float(ac) + lm_weight * lm_lp + length_bonus * len(labels)))
+    return sorted(out, key=lambda r: -r[1])

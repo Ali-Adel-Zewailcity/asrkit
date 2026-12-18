@@ -1,7 +1,7 @@
 # asrkit
 
 Building blocks for automatic speech recognition in pure NumPy/SciPy: audio loading and preprocessing,
-feature extraction, data handling, classical HMM/GMM acoustic models, CTC decoding and evaluation.
+feature extraction, data handling, classical HMM/GMM acoustic models, CTC and transducer objectives, forward-pass encoder blocks, decoding and evaluation.
 Each piece is a small, reusable function or class, so it can serve both as a learning tool and as
 infrastructure for larger ASR systems.
 
@@ -64,6 +64,22 @@ model.score(fe.mfcc(x))                                    # log P(X | model), s
 model.align(fe.mfcc(x))                                    # best state per frame (forced alignment)
 ```
 
+CTC, transducer and neural building blocks:
+
+```python
+from asrkit.sequence import ctc_loss_and_grad, ctc_align, ctc_is_feasible, transducer_loss
+from asrkit.decoding import ctc_prefix_beam_search_lm, transducer_beam_search, transcribe_long
+from asrkit.neural import ConformerConfig, init_conformer_encoder, conformer_encoder, ctc_budget
+from asrkit.text import NgramLM, build_task_prefix
+
+loss, grad = ctc_loss_and_grad(logits, label_ids)          # (T, V) logits -> loss and d loss / d logits
+ctc_budget(n_frames=1000, factor=8, n_labels=120, n_repeats=8)   # does CTC still fit after 8x subsampling?
+lm = NgramLM(vocab_size=len(tok)).fit(train_label_sequences)
+hyps = ctc_prefix_beam_search_lm(log_probs, lm, lm_weight=0.5, length_bonus=1.0)
+cfg = ConformerConfig(d_model=144, n_heads=4, causal=False)       # ablations: use_conv, macaron, activation, ...
+build_task_prefix("ar", task="transcribe")                 # ['<|startoftranscript|>', '<|ar|>', ...]
+```
+
 ## Learn more
 
 * **Tutorial:** [`Learn/asrkit_tutorial.ipynb`](Learn/asrkit_tutorial.ipynb) walks through the whole package with
@@ -77,13 +93,15 @@ model.align(fe.mfcc(x))                                    # best state per fram
 | `asrkit.audio` | `load_audio` / `save_audio` (WAV; FLAC, OGG with `soundfile`), `get_audio_info`, mono/gain/normalisation, resampling, energy VAD, `trim_silence`, `chunk_audio`, noise / reverb / speed / shift augmentation |
 | `asrkit.dsp` | sampling and quantisation, aliasing, windows, framing, RMS / dB, F0 tracking, voicing, LPC formants, source-filter synthesis |
 | `asrkit.features` | DFT/FFT, STFT, mel filterbank, log-mel, MFCC and deltas, `FrontEnd`, mean/variance and sliding-window CMVN, frame splicing/stacking, SpecAugment |
-| `asrkit.text` | text normalisation (incl. diacritic and Arabic-letter handling), `CharTokenizer`, `WordTokenizer`, save/load |
-| `asrkit.data` | `Utterance` manifests (JSON-lines, Kaldi directories), `SpeechDataset`, padding, bucketed batching |
+| `asrkit.text` | text normalisation (incl. diacritic and Arabic-letter handling), `CharTokenizer`, `WordTokenizer`, save/load, `NgramLM`, multi-task prompt and time tokens, machine-transcript / duplicate / contamination filters |
+| `asrkit.data` | `Utterance` manifests (JSON-lines, Kaldi directories), `SpeechDataset`, padding, bucketed batching, `filter_weak_pairs` for scraped corpora |
 | `asrkit.hmm` | `HMM`, `forward`, `backward`, `forward_backward`, `viterbi`, Baum–Welch (`DiscreteHMM`), forced alignment, exhaustive reference implementations |
 | `asrkit.gmm` | Gaussian densities, k-means, diagonal-covariance `DiagonalGMM` with EM |
 | `asrkit.acoustic` | `GMMHMM` (Viterbi and Baum–Welch training), `IsolatedWordRecognizer`, `FrameScorer` protocol |
-| `asrkit.decoding` | CTC greedy decoding, prefix beam search, CTC sequence probability |
-| `asrkit.evaluation` | WER / CER, corpus WER, error counts and alignment display, real-time factor |
+| `asrkit.sequence` | CTC (collapse, feasibility `T >= U + R`, lattice forward/backward, loss, gradients, batch loss, Viterbi alignment, brute-force reference) and transducer (grid forward/backward, loss, gradients), token cross-entropy |
+| `asrkit.neural` | forward-pass blocks in NumPy: conv / depthwise conv, masks (causal, chunked), attention (absolute and relative positions), LSTM / BiLSTM, subsampling arithmetic, cost model, Conformer block and encoder with ablation switches, transducer prediction + joint networks |
+| `asrkit.decoding` | CTC greedy / prefix beam search / beam search with language-model fusion / n-best rescoring, transducer greedy and beam search, attention-decoder greedy and beam search, language identification, long-form windowed decoding |
+| `asrkit.evaluation` | WER / CER, corpus WER, error counts and alignment display, real-time factor, hallucination rate and repetition measures, per-group rates, macro / weighted averages |
 | `asrkit.experiments` | sample-rate / bit-depth degradation sweeps |
 | `asrkit.linguistics` | phones, syllables, pronunciation `Lexicon` |
 
@@ -94,6 +112,8 @@ model.align(fe.mfcc(x))                                    # best state per fram
   mixture or a neural network, so new acoustic models plug into the same `forward`, `viterbi`
   and `forced_align`.
 * **Log-domain arithmetic** throughout, so long utterances do not underflow.
+* **Forward-pass `neural`.** The `neural` blocks are reference implementations (no training): weights are plain
+  arrays, so they can be filled from any framework and used to check or inspect a model.
 * **Framework-agnostic.** Everything is plain NumPy; feature matrices are `(T, D)` arrays and batches
   are padded arrays plus length vectors, ready to hand to any deep-learning framework.
 

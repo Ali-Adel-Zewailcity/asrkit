@@ -22,7 +22,7 @@ specific framework, large pretrained models, datasets or downloads, GUI/web code
 git clone <repo-url> && cd <repo>
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[all]"            # numpy, scipy, soundfile, matplotlib
-pip install pytest                 # tests
+pip install -e ".[dev]"            # pytest
 python -m pytest -q                # must pass before you start and before you finish
 ```
 
@@ -36,14 +36,16 @@ asrkit/
 ├── utils/           log-domain math (logsumexp, safe_log)                       leaf
 ├── dsp/             sampling, windows, framing, pitch/formants, synthesis       leaf
 ├── linguistics/     phones, syllables, pronunciation lexicon                    leaf
-├── text/            normalisation, tokenizers                                   leaf
-├── evaluation/      WER / CER, error analysis                                   leaf
-├── decoding/        CTC decoding                                                -> utils
+├── text/            normalisation, tokenizers, n-gram LM, task tokens, quality filters  leaf
+├── evaluation/      WER / CER, error analysis, hallucination, aggregates        leaf
+├── sequence/        CTC / transducer lattices, losses, gradients, alignments    -> utils
 ├── hmm/             HMM algorithms, forced alignment                            -> utils
 ├── gmm/             Gaussians, k-means, mixtures                                -> utils
+├── decoding/        CTC (greedy, beam, LM fusion), transducer, attention, long-form -> utils, sequence
+├── neural/          forward-pass conv / attention / LSTM / Conformer / transducer nets -> utils, sequence
 ├── audio/           I/O, preprocessing, VAD, augmentation                       -> dsp
 ├── features/        spectral features, FrontEnd, normalisation, SpecAugment     -> audio, dsp, config
-├── data/            manifests, datasets, batching                               -> audio
+├── data/            manifests, datasets, batching, weak-supervision filtering   -> audio, text
 ├── acoustic/        GMM-HMM, recogniser, scorer protocols                       -> hmm, gmm, utils
 ├── experiments/     robustness sweeps                                           -> dsp, evaluation
 └── visualization.py optional plots (matplotlib imported lazily)
@@ -133,8 +135,19 @@ in `Tokenizer.load`, and test the save/load round trip.
 **Add an augmentation**: put waveform operations in `audio/augment.py` and feature operations in
 `features/augment.py`. Take an `rng`, never modify the input, keep the output length well defined.
 
-**Add a decoder**: put it in `decoding/`. Inputs are `(T, V)` log-probabilities. Validate against a brute-force
-or reference implementation on small problems.
+**Add a decoder**: put it in `decoding/`. CTC decoders take `(T, V)` log-probabilities. Decoders for models with a
+prediction network or an attention decoder take plain callables (`predict_fn`, `joint_fn`, `step_fn`) so no network
+class is needed. Validate against a brute-force or reference implementation on small problems.
+
+**Add a training objective**: put the lattice and loss in `sequence/`, in the log domain, with a gradient function
+checked against finite differences and a brute-force reference for small sizes. It takes log-probabilities or
+logits as plain arrays, never a framework tensor.
+
+**Add a network block**: put it in `neural/` as a pure function of arrays and a parameter dict (forward pass only,
+`init_*` helpers take an `rng`). Test shapes, causality / masking behaviour and invariances; no training code.
+
+**Add a language model**: implement the `text.LanguageModel` protocol (`log_prob(history, token)`,
+`end_log_prob(history)`) and test that probabilities sum to 1.
 
 **Add an audio format/back-end**: extend `audio/io.py`; keep WAV working without extras; import the extra lazily.
 
@@ -143,14 +156,16 @@ dependency map above, an `__init__.py` with `__all__`, an entry in `asrkit/__ini
 
 ## 7. Testing
 
-Tests live in `tests/`, mirroring the package (`tests/features/test_mel.py`, ...). If `tests/` does not exist
-yet, create it. Run with `python -m pytest -q`.
+Tests live in `tests/`, mirroring the package (`tests/sequence/test_ctc.py`, ...). `pyproject.toml` sets
+`testpaths` and `pythonpath`, so `python -m pytest -q` works from the repository root. Test file names must be
+unique across folders (no `__init__.py` files in `tests/`).
 
 A change is not done until tests cover it. Prefer these kinds of check, in this order:
 
 1. **Known values**: a hand-computed or textbook example.
 2. **Reference implementation**: compare a fast algorithm with a slow, obviously-correct one
-   (brute-force enumeration, `numpy.fft`, direct formula). See `hmm/reference.py`.
+   (brute-force enumeration, `numpy.fft`, direct formula). See `hmm/reference.py` and
+   `sequence.ctc_brute_force_log_prob`. Gradients: compare with central finite differences.
 3. **Properties**: output shapes, EM log-likelihood never decreases, probabilities sum to 1, round trips
    (save/load, encode/decode), invariances (e.g. adding silence does not change speech segments).
 4. **Edge cases**: empty/short/silent input, single frame, mono vs stereo, boundary parameter values.

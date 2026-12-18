@@ -5,7 +5,7 @@ recipes are in `CONTRIBUTING.md`. If a rule here conflicts with a request, say s
 
 ## 1. Project in one paragraph
 `asrkit` is a general-purpose Python library of building blocks for automatic speech recognition (audio, DSP,
-features, text, data, HMM/GMM models, CTC decoding, evaluation). It is meant to be published on PyPI and used
+features, text, data, HMM/GMM models, CTC/transducer objectives, neural encoder blocks, decoding, evaluation). It is meant to be published on PyPI and used
 inside larger ASR projects. Core dependencies: **NumPy and SciPy only**. Python **>= 3.9**.
 
 ## 2. Workflow (always, in this order)
@@ -18,14 +18,18 @@ inside larger ASR projects. Core dependencies: **NumPy and SciPy only**. Python 
 6. **Report**: what changed, which files, how it was verified (commands + results), assumptions, open issues.
 
 ## 3. Architecture (dependencies point down only; no cycles)
-`utils, dsp, linguistics, text, evaluation` (leaves) → `decoding, hmm, gmm` (use `utils`) →
-`audio` (uses `dsp`) → `features` (uses `audio`, `dsp`) → `data` (uses `audio`) →
+`utils, dsp, linguistics, text, evaluation` (leaves) → `sequence, hmm, gmm` (use `utils`) →
+`decoding` (uses `utils`, `sequence`) · `neural` (uses `utils`, `sequence`) →
+`audio` (uses `dsp`) → `features` (uses `audio`, `dsp`) → `data` (uses `audio`, `text`) →
 `acoustic` (uses `hmm`, `gmm`, `utils`) · `experiments` (uses `dsp`, `evaluation`) · `visualization` (optional).
 
 Where new code goes: file/waveform handling → `audio`; signal measurements → `dsp`; spectral/mel/MFCC/feature
 transforms → `features`; text/tokens → `text`; manifests/datasets/batching → `data`; state-sequence algorithms →
-`hmm`; densities/mixtures/clustering → `gmm`; trainable acoustic models → `acoustic`; output decoding →
-`decoding`; metrics → `evaluation`.
+`hmm`; alignment-free objectives (CTC, transducer lattices, losses, gradients) → `sequence`; densities/mixtures/
+clustering → `gmm`; trainable acoustic models → `acoustic`; forward-pass network blocks (conv, attention, LSTM,
+Conformer, prediction/joint networks, masks, subsampling arithmetic) → `neural`; language models, task tokens and
+transcript-quality heuristics → `text`; output decoding (CTC, transducer, attention, long-form) → `decoding`;
+metrics (WER, hallucination, aggregates) → `evaluation`.
 
 ## 4. MUST
 **Scope**
@@ -53,14 +57,15 @@ transforms → `features`; text/tokens → `text`; manifests/datasets/batching �
 - Optional dependencies (`soundfile`, `matplotlib`, ...) are imported lazily inside the function that uses them.
 
 **Tests and verification**
-- Add or update tests under `tests/` (mirror the package layout; create `tests/` if missing) for every
+- Add or update tests under `tests/` (mirror the package layout, e.g. `tests/sequence/test_ctc.py`) for every
   behaviour change. Prefer known values, comparison with a slow reference implementation, properties, edge cases.
 - Run `python -m pytest -q` before reporting. If something cannot be run, say exactly that.
 - If behaviour used by `Learn/asrkit_tutorial.ipynb` changes, update and re-execute the notebook
   (`jupyter nbconvert --to notebook --execute --inplace Learn/asrkit_tutorial.ipynb`); it must run without errors.
 
 ## 5. MUST NOT
-- Mention courses, lectures, assignments, slides or specific example datasets in library code or docstrings.
+- Mention courses, lectures, assignments, slides or specific example datasets in library code or docstrings (published model/paper names are fine when they explain a design).
+- Add training loops or framework-specific model code to `neural` (it is forward-pass NumPy only; weights are plain arrays).
 - Add code that only works for a toy example (hard-coded words, vocabularies, sizes, file names, paths).
 - Add a required dependency; add a deep-learning framework to the core; import optional dependencies at module top level.
 - Use `print` in library code; leave debug code, commented-out code, or `TODO`s without an issue reference.
@@ -74,7 +79,8 @@ transforms → `features`; text/tokens → `text`; manifests/datasets/batching �
 
 ## 6. Ask before (stop and get confirmation)
 - Any breaking change to public API, or changing defaults that alter numerical output.
-- Adding a dependency (required or optional), a new sub-package, or a new top-level module.
+- Adding a dependency (required or optional), a new sub-package, or a new top-level module (a new sub-package
+  also needs a line in the map above, in `CONTRIBUTING.md` and in `asrkit/__init__.py`).
 - Renaming/removing public names or moving code between sub-packages.
 - Changing packaging metadata, the distribution name, the version, supported Python versions, or the license.
 - Deleting files or tests, or anything destructive/irreversible.

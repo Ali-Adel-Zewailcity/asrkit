@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Building blocks for automatic speech recognition: audio I/O, features, HMM/GMM models, decoding, evaluation"
 readme = "README.md"
 requires-python = ">=3.9"
-keywords = ["speech recognition", "asr", "audio", "mfcc", "hmm", "ctc"]
+keywords = ["speech recognition", "asr", "audio", "mfcc", "hmm", "ctc", "transducer", "conformer"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Intended Audience :: Science/Research",
@@ -22,6 +22,7 @@ dependencies = ["numpy>=1.24", "scipy>=1.10"]
 audio = ["soundfile>=0.12"]      # FLAC / OGG / other formats supported by libsndfile
 plot = ["matplotlib>=3.7"]
 all = ["soundfile>=0.12", "matplotlib>=3.7"]
+dev = ["pytest>=7.0"]
 
 [tool.setuptools.dynamic]
 version = { attr = "asrkit.__version__" }
@@ -32,3 +33,7 @@ include = ["asrkit*"]
 
 [tool.setuptools.package-data]
 asrkit = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

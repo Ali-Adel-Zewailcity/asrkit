@@ -1,7 +1,37 @@
 from .normalize import normalize_text, strip_diacritics, normalize_arabic, remove_punctuation
+from .lm import LanguageModel, NgramLM
+from .multitask import (START, END, TRANSCRIBE, TRANSLATE, NO_TIMESTAMPS, NO_SPEECH, language_token, time_token,
+                        parse_time_token, build_task_prefix, ParsedSequence, parse_task_sequence,
+                        times_to_tokens, tokens_to_segments)
+from .quality import (machine_transcript_signals, looks_machine_generated, normalize_for_match, shingles, jaccard,
+                      find_near_duplicates, deduplicate, find_contaminated)
 from .tokenizer import (Tokenizer, CharTokenizer, WordTokenizer, BLANK, PAD, UNK, BOS, EOS)
 
 __all__ = [
+    "LanguageModel",
+    "NgramLM",
+    "START",
+    "END",
+    "TRANSCRIBE",
+    "TRANSLATE",
+    "NO_TIMESTAMPS",
+    "NO_SPEECH",
+    "language_token",
+    "time_token",
+    "parse_time_token",
+    "build_task_prefix",
+    "ParsedSequence",
+    "parse_task_sequence",
+    "times_to_tokens",
+    "tokens_to_segments",
+    "machine_transcript_signals",
+    "looks_machine_generated",
+    "normalize_for_match",
+    "shingles",
+    "jaccard",
+    "find_near_duplicates",
+    "deduplicate",
+    "find_contaminated",
     "normalize_text",
     "strip_diacritics",
     "normalize_arabic",
