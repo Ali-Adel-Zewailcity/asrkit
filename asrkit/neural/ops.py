@@ -5,7 +5,8 @@ import numpy as np
 
 from ..utils.logmath import log_normalize
 
-__all__ = ["sigmoid", "softmax", "log_softmax", "relu", "swish", "glu", "layer_norm", "batch_norm_infer", "linear"]
+__all__ = ["sigmoid", "softmax", "log_softmax", "relu", "elu", "swish", "glu", "layer_norm", "batch_norm_infer",
+           "linear"]
 
 
 def sigmoid(x):
@@ -32,6 +33,12 @@ def softmax(x, axis: int = -1):
 def relu(x):
     """``max(x, 0)``."""
     return np.maximum(np.asarray(x, dtype=float), 0.0)
+
+
+def elu(x, alpha: float = 1.0):
+    """Exponential linear unit: ``x`` for ``x > 0``, ``alpha * (exp(x) - 1)`` otherwise."""
+    x = np.asarray(x, dtype=float)
+    return np.where(x > 0, x, alpha * np.expm1(np.minimum(x, 0.0)))
 
 
 def swish(x):

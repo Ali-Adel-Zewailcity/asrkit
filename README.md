@@ -1,7 +1,7 @@
 # asrkit
 
 Building blocks for automatic speech recognition in pure NumPy/SciPy: audio loading and preprocessing,
-feature extraction, data handling, classical HMM/GMM acoustic models, CTC and transducer objectives, forward-pass encoder blocks, decoding and evaluation.
+feature extraction, data handling, classical HMM/GMM and hybrid acoustic models, CTC and transducer objectives, forward-pass encoder blocks, decoding, evaluation, and neural-codec building blocks (quantisation, bit rates, codec language-model generation).
 Each piece is a small, reusable function or class, so it can serve both as a learning tool and as
 infrastructure for larger ASR systems.
 
@@ -28,7 +28,7 @@ mfcc = fe.mfcc(x)                                          # (T, 39)  MFCC + del
 train_feats = spec_augment(logmel)                         # time/frequency masking
 ```
 
-Text, data and batching:
+**Text, data and batching:**
 
 ```python
 from asrkit.text import normalize_text, CharTokenizer
@@ -41,7 +41,7 @@ for batch in batch_iterator(ds, batch_size=16, shuffle=True, bucket_by_duration=
     batch.features, batch.feature_lengths, batch.targets, batch.target_lengths   # padded NumPy arrays
 ```
 
-Decoding and scoring:
+**Decoding and scoring:**
 
 ```python
 from asrkit.decoding import ctc_greedy_decode, ctc_prefix_beam_search
@@ -53,7 +53,7 @@ print(corpus_wer(references, hypotheses).rate)
 print(format_alignment(wer_counts(reference, hyp)))
 ```
 
-Classical models:
+**Classical models:**
 
 ```python
 from asrkit.acoustic import GMMHMM, IsolatedWordRecognizer
@@ -64,7 +64,7 @@ model.score(fe.mfcc(x))                                    # log P(X | model), s
 model.align(fe.mfcc(x))                                    # best state per frame (forced alignment)
 ```
 
-CTC, transducer and neural building blocks:
+**CTC, transducer and neural building blocks:**
 
 ```python
 from asrkit.sequence import ctc_loss_and_grad, ctc_align, ctc_is_feasible, transducer_loss
@@ -78,6 +78,26 @@ lm = NgramLM(vocab_size=len(tok)).fit(train_label_sequences)
 hyps = ctc_prefix_beam_search_lm(log_probs, lm, lm_weight=0.5, length_bonus=1.0)
 cfg = ConformerConfig(d_model=144, n_heads=4, causal=False)       # ablations: use_conv, macaron, activation, ...
 build_task_prefix("ar", task="transcribe")                 # ['<|startoftranscript|>', '<|ar|>', ...]
+```
+
+**Hybrid acoustic scoring and neural codecs:**
+
+```python
+from asrkit.acoustic import HybridScorer, state_priors
+from asrkit.sequence import transducer_align
+from asrkit.codec import (CodecConfig, NeuralCodec, codec_bit_rate, rvq_encode, train_rvq_codebooks,
+                          codec_zero_shot_generate)
+
+scorer = HybridScorer(network_log_posteriors, state_priors(alignments, n_states))   # posterior / prior for any HMM routine
+log_obs = scorer.log_likelihoods(features)                                          # (T, S), feed to hmm.forward / hmm.viterbi
+symbols, log_p = transducer_align(joint_log_probs, label_ids)                       # best grid path (max in place of sum)
+
+codec_bit_rate(frame_rate=75, n_codebooks=8, codebook_size=1024)                    # 6000 bit/s
+books = train_rvq_codebooks(latents, n_codebooks=4, codebook_size=64, rng=0)        # k-means, stage by stage
+codes = rvq_encode(latents, books).ids                                              # (T, 4) integers
+codec = NeuralCodec(CodecConfig(sample_rate=24000, n_codebooks=8))                  # encoder + RVQ + decoder (random weights)
+ids = codec.encode(waveform); wav = codec.decode(ids)                               # sound -> integers -> sound
+new = codec_zero_shot_generate(ar_step_fn, nar_step_fn, phonemes, prompt_phonemes, prompt_codes, eos=1024)   # prompted codec LM
 ```
 
 ## Learn more
@@ -97,10 +117,11 @@ build_task_prefix("ar", task="transcribe")                 # ['<|startoftranscri
 | `asrkit.data` | `Utterance` manifests (JSON-lines, Kaldi directories), `SpeechDataset`, padding, bucketed batching, `filter_weak_pairs` for scraped corpora |
 | `asrkit.hmm` | `HMM`, `forward`, `backward`, `forward_backward`, `viterbi`, Baum–Welch (`DiscreteHMM`), forced alignment, exhaustive reference implementations |
 | `asrkit.gmm` | Gaussian densities, k-means, diagonal-covariance `DiagonalGMM` with EM |
-| `asrkit.acoustic` | `GMMHMM` (Viterbi and Baum–Welch training), `IsolatedWordRecognizer`, `FrameScorer` protocol |
-| `asrkit.sequence` | CTC (collapse, feasibility `T >= U + R`, lattice forward/backward, loss, gradients, batch loss, Viterbi alignment, brute-force reference) and transducer (grid forward/backward, loss, gradients), token cross-entropy |
-| `asrkit.neural` | forward-pass blocks in NumPy: conv / depthwise conv, masks (causal, chunked), attention (absolute and relative positions), LSTM / BiLSTM, subsampling arithmetic, cost model, Conformer block and encoder with ablation switches, transducer prediction + joint networks |
-| `asrkit.decoding` | CTC greedy / prefix beam search / beam search with language-model fusion / n-best rescoring, transducer greedy and beam search, attention-decoder greedy and beam search, language identification, long-form windowed decoding |
+| `asrkit.acoustic` | `GMMHMM` (Viterbi and Baum–Welch training), `IsolatedWordRecognizer`, `FrameScorer` protocol, hybrid DNN–HMM scoring (`HybridScorer`, `state_priors`, scaled likelihoods) |
+| `asrkit.sequence` | CTC (collapse, feasibility `T >= U + R`, lattice forward/backward, loss, gradients, batch loss, Viterbi alignment, brute-force reference) and transducer (grid forward/backward, loss, gradients, Viterbi grid path `transducer_align`), token cross-entropy |
+| `asrkit.neural` | forward-pass blocks in NumPy: conv / depthwise conv, masks (causal, chunked), attention (absolute and relative positions), LSTM / BiLSTM, subsampling arithmetic, cost model, Conformer block and encoder with ablation switches, transducer prediction + joint networks, transposed convolution, convolutional codec encoder / decoder |
+| `asrkit.decoding` | CTC greedy / prefix beam search / beam search with language-model fusion / n-best rescoring, transducer greedy and beam search, attention-decoder greedy and beam search, temperature / top-k / nucleus sampling, language identification, long-form windowed decoding |
+| `asrkit.codec` | bit-rate arithmetic, vector quantisation (nearest codeword, straight-through gradient, commitment loss, running-average codebook update), residual quantisation, codec losses (time, multi-scale mel, hinge adversarial, feature matching), `NeuralCodec` (encoder + RVQ + decoder), prompted codec language-model generation (autoregressive first codebook, parallel remaining codebooks) |
 | `asrkit.evaluation` | WER / CER, corpus WER, error counts and alignment display, real-time factor, hallucination rate and repetition measures, per-group rates, macro / weighted averages |
 | `asrkit.experiments` | sample-rate / bit-depth degradation sweeps |
 | `asrkit.linguistics` | phones, syllables, pronunciation `Lexicon` |

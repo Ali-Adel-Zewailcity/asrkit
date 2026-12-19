@@ -21,6 +21,7 @@ __all__ = [
     "transducer_log_likelihood",
     "transducer_loss",
     "transducer_loss_and_grad",
+    "transducer_align",
     "count_transducer_alignments",
     "transducer_brute_force_log_prob",
     "sequence_cross_entropy",
@@ -120,6 +121,42 @@ def transducer_loss_and_grad(x, labels: Sequence[int], blank: int = 0, from_logi
     if not from_logits:
         return -ll, -arcs
     return -ll, np.exp(lp) * arcs.sum(axis=-1, keepdims=True) - arcs
+
+
+def transducer_align(log_probs, labels: Sequence[int], blank: int = 0):
+    """Best single grid path (Viterbi): ``(symbols, log_prob)``.
+
+    ``symbols`` holds one id per step of the path, ``T + U`` steps in all: a blank (move one frame to the
+    right) or the next label (move one row up), ending with the blank that leaves the last frame.  Dropping
+    the blanks gives ``labels``; the frame of step ``k`` is the number of blanks before it.  This is the
+    transducer counterpart of :func:`ctc_align`: the same recursion as the forward pass with ``max`` in
+    place of the sum.
+    """
+    lp, lab = _check(log_probs, labels, blank)
+    T, U1, _ = lp.shape
+    U = U1 - 1
+    delta = np.full((T, U1), -np.inf)
+    from_blank = np.zeros((T, U1), dtype=bool)          # True: arrived by a blank from (t - 1, u)
+    delta[0, 0] = 0.0
+    for t in range(T):
+        for u in range(U1):
+            if t == 0 and u == 0:
+                continue
+            by_blank = delta[t - 1, u] + lp[t - 1, u, blank] if t > 0 else -np.inf
+            by_label = delta[t, u - 1] + lp[t, u - 1, lab[u - 1]] if u > 0 else -np.inf
+            from_blank[t, u] = by_blank >= by_label
+            delta[t, u] = max(by_blank, by_label)
+    best = float(delta[T - 1, U] + lp[T - 1, U, blank])
+    symbols = [blank]
+    t, u = T - 1, U
+    while t > 0 or u > 0:
+        if from_blank[t, u]:
+            t -= 1
+            symbols.append(blank)
+        else:
+            u -= 1
+            symbols.append(int(lab[u]))
+    return np.array(symbols[::-1], dtype=int), best
 
 
 def count_transducer_alignments(n_frames: int, n_labels: int) -> int:

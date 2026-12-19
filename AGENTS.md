@@ -5,7 +5,7 @@ recipes are in `CONTRIBUTING.md`. If a rule here conflicts with a request, say s
 
 ## 1. Project in one paragraph
 `asrkit` is a general-purpose Python library of building blocks for automatic speech recognition (audio, DSP,
-features, text, data, HMM/GMM models, CTC/transducer objectives, neural encoder blocks, decoding, evaluation). It is meant to be published on PyPI and used
+features, text, data, HMM/GMM and hybrid models, CTC/transducer objectives, neural encoder blocks, decoding, evaluation, neural-codec building blocks). It is meant to be published on PyPI and used
 inside larger ASR projects. Core dependencies: **NumPy and SciPy only**. Python **>= 3.9**.
 
 ## 2. Workflow (always, in this order)
@@ -21,14 +21,17 @@ inside larger ASR projects. Core dependencies: **NumPy and SciPy only**. Python 
 `utils, dsp, linguistics, text, evaluation` (leaves) → `sequence, hmm, gmm` (use `utils`) →
 `decoding` (uses `utils`, `sequence`) · `neural` (uses `utils`, `sequence`) →
 `audio` (uses `dsp`) → `features` (uses `audio`, `dsp`) → `data` (uses `audio`, `text`) →
-`acoustic` (uses `hmm`, `gmm`, `utils`) · `experiments` (uses `dsp`, `evaluation`) · `visualization` (optional).
+`acoustic` (uses `hmm`, `gmm`, `utils`) · `codec` (uses `neural`, `decoding`, `features`, `gmm`, `utils`) ·
+`experiments` (uses `dsp`, `evaluation`) · `visualization` (optional).
 
 Where new code goes: file/waveform handling → `audio`; signal measurements → `dsp`; spectral/mel/MFCC/feature
 transforms → `features`; text/tokens → `text`; manifests/datasets/batching → `data`; state-sequence algorithms →
 `hmm`; alignment-free objectives (CTC, transducer lattices, losses, gradients) → `sequence`; densities/mixtures/
 clustering → `gmm`; trainable acoustic models → `acoustic`; forward-pass network blocks (conv, attention, LSTM,
-Conformer, prediction/joint networks, masks, subsampling arithmetic) → `neural`; language models, task tokens and
-transcript-quality heuristics → `text`; output decoding (CTC, transducer, attention, long-form) → `decoding`;
+Conformer, prediction/joint networks, codec encoder/decoder networks, masks, subsampling arithmetic) → `neural`; language models, task tokens and
+transcript-quality heuristics → `text`; output decoding (CTC, transducer, attention, sampling, long-form) → `decoding`;
+bit rates, vector / residual quantisation, codec losses, the assembled codec model and codec-token language-model generation → `codec`;
+posterior-to-likelihood conversion for hybrid models → `acoustic`;
 metrics (WER, hallucination, aggregates) → `evaluation`.
 
 ## 4. MUST
@@ -63,9 +66,12 @@ metrics (WER, hallucination, aggregates) → `evaluation`.
 - If behaviour used by `Learn/asrkit_tutorial.ipynb` changes, update and re-execute the notebook
   (`jupyter nbconvert --to notebook --execute --inplace Learn/asrkit_tutorial.ipynb`); it must run without errors.
 
+**Provenance**
+- When an algorithm follows a published paper in details that a reader could not infer (loss definitions, mel bins, window sizes, training/inference recipe), say so in the docstring by paper/model name and state every choice that is ours. Never present remembered paper details as facts about the code you cannot check; look them up or flag them.
+
 ## 5. MUST NOT
 - Mention courses, lectures, assignments, slides or specific example datasets in library code or docstrings (published model/paper names are fine when they explain a design).
-- Add training loops or framework-specific model code to `neural` (it is forward-pass NumPy only; weights are plain arrays).
+- Add training loops or framework-specific model code to `neural` or `codec` (forward-pass NumPy only; weights are plain arrays; discriminators and language-model networks are passed in as arrays or callables).
 - Add code that only works for a toy example (hard-coded words, vocabularies, sizes, file names, paths).
 - Add a required dependency; add a deep-learning framework to the core; import optional dependencies at module top level.
 - Use `print` in library code; leave debug code, commented-out code, or `TODO`s without an issue reference.

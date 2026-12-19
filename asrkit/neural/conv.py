@@ -6,8 +6,8 @@ from typing import Sequence, Union
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-__all__ = ["conv_output_length", "conv1d", "depthwise_conv1d", "receptive_field", "receptive_field_seconds",
-           "kernel_span_s"]
+__all__ = ["conv_output_length", "conv1d", "conv_transpose1d", "depthwise_conv1d", "receptive_field",
+           "receptive_field_seconds", "kernel_span_s"]
 
 Padding = Union[str, int, tuple]
 
@@ -52,6 +52,32 @@ def conv1d(x, w, b=None, stride: int = 1, padding: Padding = "same"):
         return np.zeros((0, w.shape[2]))
     win = sliding_window_view(xp, K, axis=0)[::stride]          # (T_out, C_in, K)
     y = np.einsum("tck,kco->to", win, w)
+    return y if b is None else y + b
+
+
+def conv_transpose1d(x, w, b=None, stride: int = 1, trim: tuple = (0, 0)):
+    """Transposed convolution (upsampling by ``stride``). ``x`` ``(T, C_in)``, ``w`` ``(K, C_in, C_out)``.
+
+    Every input frame writes a copy of the kernel, scaled by that frame, ``stride`` samples after the
+    previous one, and overlapping copies add.  The full output has ``(T - 1) * stride + K`` frames;
+    ``trim = (left, right)`` removes that many frames from the two ends.  With ``K = 2 * stride`` and
+    ``trim`` summing to ``K - stride`` the output has exactly ``T * stride`` frames.
+    """
+    x = np.asarray(x, dtype=float)
+    w = np.asarray(w, dtype=float)
+    if x.ndim != 2 or w.ndim != 3 or w.shape[1] != x.shape[1]:
+        raise ValueError("x must be (T, C_in) and w (K, C_in, C_out) with matching C_in")
+    if stride < 1 or min(trim) < 0:
+        raise ValueError("stride must be >= 1 and trim must be non-negative")
+    T, K = len(x), w.shape[0]
+    n_full = (T - 1) * stride + K if T else 0
+    y = np.zeros((n_full, w.shape[2]))
+    for k in range(K):
+        y[k:k + (T - 1) * stride + 1:stride] += x @ w[k]
+    left, right = trim
+    if left + right > n_full:
+        raise ValueError("trim removes more frames than the output has")
+    y = y[left:n_full - right]
     return y if b is None else y + b
 
 

@@ -46,3 +46,19 @@ def normalize_rows(M, axis=-1):
     M = np.asarray(M, dtype=float)
     s = M.sum(axis=axis, keepdims=True)
     return np.divide(M, s, out=np.zeros_like(M), where=s > 0)
+
+
+def best_path_share(log_total, log_best):
+    """Share of the total probability that the single best path carries: ``exp(log_best - log_total)``.
+
+    ``log_total`` is the log of the sum over all paths (forward score) and ``log_best`` the log of the
+    largest single path (Viterbi score), so the result lies in ``[0, 1]``: ``1`` means one path explains
+    everything, small values mean the probability is spread over many paths.
+    """
+    log_total = float(log_total)
+    log_best = float(log_best)
+    if np.isneginf(log_total):
+        return 0.0
+    if log_best > log_total + 1e-9:
+        raise ValueError("log_best cannot exceed log_total: the best path is one term of the total")
+    return float(np.exp(min(log_best - log_total, 0.0)))

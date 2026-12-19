@@ -7,8 +7,9 @@ Building blocks for automatic speech recognition written in Python using NumPy a
 * **Text and data**: text normalization, tokenizers, language models, manifest handling, datasets, batching and corpus filtering.
 * **Classical acoustic models**: HMM algorithms, Viterbi and Baum–Welch training, Gaussian mixtures, isolated-word recognition and forced alignment.
 * **Sequence objectives**: CTC and transducer alignment lattices, losses, gradients and reference algorithms.
-* **Neural building blocks**: NumPy forward-pass convolution, attention, LSTM, Conformer encoder and transducer prediction/joint networks.
-* **Decoding and evaluation**: greedy and beam search, language-model fusion, attention and long-form decoding, WER/CER, hallucination and robustness sweeps.
+* **Neural building blocks**: NumPy forward-pass convolution, attention, LSTM, Conformer encoder, transducer prediction/joint networks and codec encoder/decoder networks.
+* **Neural codecs**: bit rates, vector and residual quantisation, codec losses, a codec model and prompted codec language-model generation.
+* **Decoding and evaluation**: greedy, beam and sampling search, language-model fusion, attention and long-form decoding, WER/CER, hallucination and robustness sweeps.
 
 
 ## Code documentation
@@ -968,7 +969,7 @@ Trainable classical acoustic models and isolated-word recognition. The frame and
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `FrameScorer`, `UtteranceScorer`, `GMMHMM`, `IsolatedWordRecognizer`. |
+| `__all__` | list[str] | Public names: `FrameScorer`, `UtteranceScorer`, `GMMHMM`, `HybridScorer`, `scaled_log_likelihoods`, `state_priors`, `IsolatedWordRecognizer`. |
 
 #### Module `asrkit.acoustic.base`
 
@@ -1018,6 +1019,26 @@ GMM-HMM: a left-to-right HMM whose states each own a Gaussian mixture.
 | `align` | `X` | np.ndarray | Forced alignment of this word's states to the frames. |
 | `fit` | `sequences: Sequence[np.ndarray]`, `method: str = "viterbi"`, `n_iter: int = 20`, `update_transitions: bool = True` | list[dict] | Initialises each state's GMM using a flat alignment, then trains the model. `method` is `"viterbi"` (hard) or `"baum_welch"` / `"em"` (soft); `update_transitions` controls transition re-estimation. Returns per-iteration dictionaries with `iteration` and either `log_prob`, `n_changed` (Viterbi) or `log_likelihood` (Baum–Welch). |
 
+#### Module `asrkit.acoustic.hybrid`
+
+Hybrid neural-network / HMM scoring: a frame classifier outputs posteriors `P(state | x)`; dividing by the state prior gives scaled likelihoods that take the place of GMM scores in the HMM algorithms.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `state_priors`, `scaled_log_likelihoods`, `HybridScorer`. |
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `state_priors` | `alignments: Sequence[Sequence[int]]`, `n_states: int`, `smoothing: float = 1.0` | np.ndarray | Log state priors `log P(s)` from frame-level alignments (one state id per frame, per utterance). `smoothing` is added to every state count so that states never seen in the alignments keep a small non-zero prior instead of `-inf`. Returns shape `(n_states,)`; `exp` of it sums to 1. |
+| `scaled_log_likelihoods` | `log_posteriors`, `log_priors`, `prior_scale: float = 1.0` | np.ndarray | `log P(s \| x_t) - prior_scale * log P(s)` for every frame: `(T, S)` scores for the HMM. `log_posteriors` is `(T, S)`; `log_priors` is `(S,)`. `prior_scale` below 1 weakens the prior correction (a common tuning knob); `1` is the exact Bayes correction. |
+
+**Class `HybridScorer`**: A `asrkit.acoustic.FrameScorer` built from a frame-classification network. `posterior_fn(X)` maps features `(T, D)` to `(T, S)` log-posteriors over HMM states (or logits when `from_logits=True`). `log_priors` is `(S,)`, e.g. from `state_priors`. Plug the scorer into the HMM algorithms through `log_likelihoods(X)`, exactly as a GMM would be.
+
+| Method | Parameters | Returns | Description |
+|---|---|---|---|
+| `__init__` | `posterior_fn: Callable[[np.ndarray], np.ndarray]`, `log_priors`, `prior_scale: float = 1.0`, `from_logits: bool = False` | None | Stores the network function, the log priors, the prior scale and whether the network outputs logits. |
+| `log_likelihoods` | `X` | np.ndarray | `(T, S)` scaled log-likelihoods for a `(T, D)` feature matrix. |
+
 #### Module `asrkit.acoustic.recognizer`
 
 Isolated-word recognition: score the audio with every word model and keep the best.
@@ -1043,7 +1064,7 @@ Alignment-free sequence objectives: CTC and transducer lattices, log-likelihoods
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `CTCTopology`, `collapse`, `ctc_min_frames`, `ctc_is_feasible`, `extend_labels`, `ctc_topology`, `ctc_forward`, `ctc_backward`, `ctc_log_likelihood`, `ctc_loss`, `ctc_posteriors`, `ctc_loss_and_grad`, `ctc_loss_batch`, `ctc_align`, `count_ctc_alignments`, `enumerate_ctc_alignments`, `ctc_brute_force_log_prob`, `transducer_forward`, `transducer_backward`, `transducer_log_likelihood`, `transducer_loss`, `transducer_loss_and_grad`, `count_transducer_alignments`, `transducer_brute_force_log_prob`, `sequence_cross_entropy`. |
+| `__all__` | list[str] | Public names: `CTCTopology`, `collapse`, `ctc_min_frames`, `ctc_is_feasible`, `extend_labels`, `ctc_topology`, `ctc_forward`, `ctc_backward`, `ctc_log_likelihood`, `ctc_loss`, `ctc_posteriors`, `ctc_loss_and_grad`, `ctc_loss_batch`, `ctc_align`, `count_ctc_alignments`, `enumerate_ctc_alignments`, `ctc_brute_force_log_prob`, `transducer_forward`, `transducer_backward`, `transducer_log_likelihood`, `transducer_loss`, `transducer_loss_and_grad`, `transducer_align`, `count_transducer_alignments`, `transducer_brute_force_log_prob`, `sequence_cross_entropy`. |
 
 #### Module `asrkit.sequence.ctc`
 
@@ -1089,7 +1110,7 @@ RNN-T loss on a time-by-label grid. Joint log-probabilities have shape `(T, U + 
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `transducer_forward`, `transducer_backward`, `transducer_log_likelihood`, `transducer_loss`, `transducer_loss_and_grad`, `count_transducer_alignments`, `transducer_brute_force_log_prob`, `sequence_cross_entropy`. |
+| `__all__` | list[str] | Public names: `transducer_forward`, `transducer_backward`, `transducer_log_likelihood`, `transducer_loss`, `transducer_loss_and_grad`, `transducer_align`, `count_transducer_alignments`, `transducer_brute_force_log_prob`, `sequence_cross_entropy`. |
 
 | Function | Parameters | Returns | Description |
 |---|---|---|---|
@@ -1098,6 +1119,7 @@ RNN-T loss on a time-by-label grid. Joint log-probabilities have shape `(T, U + 
 | `transducer_log_likelihood` | `log_probs`, `labels: Sequence[int]`, `blank: int = 0` | float | `log P(y \| X)`: sum over every grid path (the closing blank at `(T - 1, U)` is included). |
 | `transducer_loss` | `log_probs`, `labels: Sequence[int]`, `blank: int = 0` | float | Transducer loss `-log P(y \| X)`. |
 | `transducer_loss_and_grad` | `x`, `labels: Sequence[int]`, `blank: int = 0`, `from_logits: bool = True` | tuple[float, np.ndarray] | Loss and gradient with respect to the joint output, shape `(T, U + 1, V)`. With `from_logits` a softmax over the last axis is applied and the gradient is with respect to the logits; otherwise it is with respect to the log-probabilities (minus the arc occupancies). |
+| `transducer_align` | `log_probs`, `labels: Sequence[int]`, `blank: int = 0` | tuple[np.ndarray, float] | Best single grid path (Viterbi): `(symbols, log_prob)`. `symbols` holds one id per step of the path, `T + U` steps in all: a blank (move one frame to the right) or the next label (move one row up), ending with the blank that leaves the last frame. Dropping the blanks gives `labels`; the frame of step `k` is the number of blanks before it. This is the transducer counterpart of `ctc_align`: the same recursion as the forward pass with `max` in place of the sum. |
 | `count_transducer_alignments` | `n_frames: int`, `n_labels: int` | int | Number of grid paths for `T` frames and `U` labels: `C(T - 1 + U, U)`. |
 | `transducer_brute_force_log_prob` | `log_probs`, `labels: Sequence[int]`, `blank: int = 0` | float | `log P(y \| X)` by listing every grid path (reference for small problems). |
 | `sequence_cross_entropy` | `logits`, `targets`, `lengths=None`, `label_smoothing: float = 0.0`, `ignore_index: int \| None = None` | float | Mean token cross-entropy of an attention decoder trained with teacher forcing. `logits` `(B, L, V)` (or `(L, V)`), `targets` `(B, L)` ids. There is no alignment to sum over: each position is an ordinary classification. `lengths` masks padding; `ignore_index` also masks targets with that id. `label_smoothing` mixes the one-hot target with a uniform one. |
@@ -1110,7 +1132,7 @@ NumPy-only forward-pass neural components: neural operations, convolutions, atte
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `sigmoid`, `softmax`, `log_softmax`, `relu`, `swish`, `glu`, `layer_norm`, `batch_norm_infer`, `linear`, `conv_output_length`, `conv1d`, `depthwise_conv1d`, `receptive_field`, `receptive_field_seconds`, `kernel_span_s`, `padding_mask`, `causal_mask`, `chunk_mask`, `window_mask`, `algorithmic_latency_s`, `scaled_dot_product_attention`, `multi_head_attention`, `sinusoidal_positions`, `relative_positional_encoding`, `rel_shift`, `rel_multi_head_attention`, `init_attention_params`, `init_lstm_params`, `lstm_forward`, `bilstm_forward`, `subsampled_length`, `frame_rate_hz`, `frames_in_window`, `CTCBudget`, `ctc_budget`, `max_ctc_subsampling`, `frame_stack_subsample`, `init_conv_subsampling`, `conv_subsample`, `layer_cost`, `context_table`, `ConformerConfig`, `init_conformer_block`, `conformer_block`, `init_conformer_encoder`, `conformer_encoder`, `count_parameters`, `init_prediction_network`, `prediction_network`, `prediction_step`, `init_joint_network`, `joint_logits`, `joint_log_probs`, `joint_grid`, `make_transducer_fns`. |
+| `__all__` | list[str] | Public names: `sigmoid`, `softmax`, `log_softmax`, `relu`, `elu`, `swish`, `glu`, `layer_norm`, `batch_norm_infer`, `linear`, `conv_output_length`, `conv1d`, `conv_transpose1d`, `depthwise_conv1d`, `receptive_field`, `receptive_field_seconds`, `kernel_span_s`, `padding_mask`, `causal_mask`, `chunk_mask`, `window_mask`, `algorithmic_latency_s`, `scaled_dot_product_attention`, `multi_head_attention`, `sinusoidal_positions`, `relative_positional_encoding`, `rel_shift`, `rel_multi_head_attention`, `init_attention_params`, `init_lstm_params`, `lstm_forward`, `bilstm_forward`, `subsampled_length`, `frame_rate_hz`, `frames_in_window`, `CTCBudget`, `ctc_budget`, `max_ctc_subsampling`, `frame_stack_subsample`, `init_conv_subsampling`, `conv_subsample`, `layer_cost`, `context_table`, `ConformerConfig`, `init_conformer_block`, `conformer_block`, `init_conformer_encoder`, `conformer_encoder`, `count_parameters`, `CodecNetConfig`, `codec_downsampling`, `init_codec_encoder`, `codec_encoder`, `init_codec_decoder`, `codec_decoder`, `init_prediction_network`, `prediction_network`, `prediction_step`, `init_joint_network`, `joint_logits`, `joint_log_probs`, `joint_grid`, `make_transducer_fns`. |
 
 #### Module `asrkit.neural.ops`
 
@@ -1118,7 +1140,7 @@ Elementwise and normalisation primitives (forward only, plain NumPy).
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `sigmoid`, `softmax`, `log_softmax`, `relu`, `swish`, `glu`, `layer_norm`, `batch_norm_infer`, `linear`. |
+| `__all__` | list[str] | Public names: `sigmoid`, `softmax`, `log_softmax`, `relu`, `elu`, `swish`, `glu`, `layer_norm`, `batch_norm_infer`, `linear`. |
 
 | Function | Parameters | Returns | Description |
 |---|---|---|---|
@@ -1126,6 +1148,7 @@ Elementwise and normalisation primitives (forward only, plain NumPy).
 | `log_softmax` | `x`, `axis: int = -1` | np.ndarray | `log softmax` along `axis`. |
 | `softmax` | `x`, `axis: int = -1` | np.ndarray | Softmax along `axis` (rows sum to 1). |
 | `relu` | `x` | np.ndarray | `max(x, 0)`. |
+| `elu` | `x`, `alpha: float = 1.0` | np.ndarray | Exponential linear unit: `x` for `x > 0`, `alpha * (exp(x) - 1)` otherwise. |
 | `swish` | `x` | np.ndarray | `x * sigmoid(x)` (a smooth ReLU, also called SiLU). |
 | `glu` | `x`, `axis: int = -1` | np.ndarray | Gated linear unit: split `axis` in two halves; one half decides how much of the other passes. |
 | `layer_norm` | `x`, `gamma=None`, `beta=None`, `eps: float = 1e-5` | np.ndarray | Normalise the last axis to zero mean and unit variance, then scale and shift. |
@@ -1139,12 +1162,13 @@ Elementwise and normalisation primitives (forward only, plain NumPy).
 | Global variable | Type | Description |
 |---|---|---|
 | `Padding` | type alias | `Union[str, int, tuple]`: string mode or numeric padding specification. |
-| `__all__` | list[str] | Public names: `conv_output_length`, `conv1d`, `depthwise_conv1d`, `receptive_field`, `receptive_field_seconds`, `kernel_span_s`. |
+| `__all__` | list[str] | Public names: `conv_output_length`, `conv1d`, `conv_transpose1d`, `depthwise_conv1d`, `receptive_field`, `receptive_field_seconds`, `kernel_span_s`. |
 
 | Function | Parameters | Returns | Description |
 |---|---|---|---|
 | `conv_output_length` | `n: int`, `kernel: int`, `stride: int = 1`, `padding: int = 0`, `dilation: int = 1` | int | Output length of a convolution: `floor((n + 2 p - d (k - 1) - 1) / s) + 1` (`p` per side). |
 | `conv1d` | `x`, `w`, `b=None`, `stride: int = 1`, `padding: Padding = "same"` | np.ndarray | Convolution over time. `x` `(T, C_in)`, `w` `(K, C_in, C_out)` -> `(T_out, C_out)`. `padding="same"` keeps `ceil(T / stride)` frames, `"causal"` pads only on the left so frame `t` never sees the future, `"valid"` pads nothing. |
+| `conv_transpose1d` | `x`, `w`, `b=None`, `stride: int = 1`, `trim: tuple = (0, 0)` | np.ndarray | Transposed convolution (upsampling by `stride`). `x` `(T, C_in)`, `w` `(K, C_in, C_out)`. Every input frame writes a copy of the kernel, scaled by that frame, `stride` samples after the previous one, and overlapping copies add. The full output has `(T - 1) * stride + K` frames; `trim=(left, right)` removes that many frames from the two ends. With `K=2 * stride` and `trim` summing to `K - stride` the output has exactly `T * stride` frames. |
 | `depthwise_conv1d` | `x`, `w`, `b=None`, `padding: Padding = "same"` | np.ndarray | One filter per channel. `x` `(T, C)`, `w` `(K, C)` -> `(T, C)` (stride 1). |
 | `receptive_field` | `layers: Sequence[tuple]` | tuple | Receptive field of a stack of `(kernel, stride)` layers -> `(frames, jump)`. `frames` is how many input frames one output frame depends on; `jump` is the input-frame distance between two neighbouring output frames (the total stride). |
 | `receptive_field_seconds` | `layers: Sequence[tuple]`, `frame_shift_s: float` | float | Receptive field in seconds for input frames `frame_shift_s` apart. |
@@ -1279,6 +1303,33 @@ Chunked attention uses `chunk_size` and `left_chunks`; when `causal` is enabled,
 |---|---|---|---|
 | `with_` | `**kw` | ConformerConfig | Copy with some fields changed (e.g. `cfg.with_(use_conv=False)` for an ablation). |
 
+#### Module `asrkit.neural.codec_nets`
+
+Convolutional encoder and decoder of a neural audio codec (forward pass only). Weights are plain arrays; there is no training.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `CodecNetConfig`, `codec_downsampling`, `init_codec_encoder`, `codec_encoder`, `init_codec_decoder`, `codec_decoder`. |
+
+**Class `CodecNetConfig`** (frozen dataclass): Shape of the codec networks. `channels` is the width after the input convolution (doubled by every strided block); `dim` the size of one latent vector; `strides` the downsampling factor of each encoder block (the decoder uses them in reverse order); `n_lstm_layers` the depth of the recurrent layer; `kernel` the kernel of the first and last convolution; `causal` selects left-only padding. Validates its fields.
+
+| Attribute | Type | Default | Description |
+|---|---|---|---|
+| `channels` | int | `32` | Width after the input convolution (doubled by every strided block); at least 2. |
+| `dim` | int | `128` | Size of one latent vector. |
+| `strides` | tuple | `(2, 4, 5, 8)` | Downsampling factor of each encoder block; the decoder uses them in reverse order. |
+| `n_lstm_layers` | int | `2` | Depth of the recurrent layer (0 disables it). |
+| `kernel` | int | `7` | Kernel of the first and last convolution. |
+| `causal` | bool | `False` | Left-only padding, so a latent frame never depends on later samples (streaming). |
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `codec_downsampling` | `strides: Sequence[int]` | int | Total downsampling factor `prod(strides)`: samples per latent frame. |
+| `init_codec_encoder` | `rng`, `cfg: CodecNetConfig = CodecNetConfig(channels=32, dim=128, strides=(2, 4, 5, 8), n_lstm_layers=2, kernel=7, causal=False)`, `in_channels: int = 1` | dict | Random encoder weights for `cfg` (`rng` is a seed or a `numpy.random.Generator`). |
+| `codec_encoder` | `x`, `params: dict`, `cfg: CodecNetConfig = CodecNetConfig(channels=32, dim=128, strides=(2, 4, 5, 8), n_lstm_layers=2, kernel=7, causal=False)` | np.ndarray | Waveform `(n,)` (or `(n, C)`) -> latent frames `(ceil(n / prod(strides)), dim)`. |
+| `init_codec_decoder` | `rng`, `cfg: CodecNetConfig = CodecNetConfig(channels=32, dim=128, strides=(2, 4, 5, 8), n_lstm_layers=2, kernel=7, causal=False)`, `out_channels: int = 1` | dict | Random decoder weights for `cfg`: the mirror image of `init_codec_encoder`. |
+| `codec_decoder` | `z`, `params: dict`, `cfg: CodecNetConfig = CodecNetConfig(channels=32, dim=128, strides=(2, 4, 5, 8), n_lstm_layers=2, kernel=7, causal=False)` | np.ndarray | Latent frames `(T, dim)` -> waveform `(T * prod(strides),)` (`(n, C)` for several channels). |
+
 #### Module `asrkit.neural.transducer_nets`
 
 Prediction and joint networks of a transducer (forward pass, NumPy).
@@ -1306,7 +1357,7 @@ CTC, transducer and attention-based decoding, language-model fusion, n-best resc
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `collapse_repeats`, `ctc_greedy_decode`, `ctc_prefix_beam_search`, `ctc_prefix_beam_search_lm`, `ctc_sequence_log_prob`, `rescore_nbest`, `transducer_greedy_decode`, `transducer_beam_search`, `greedy_attention_decode`, `beam_search_attention`, `detect_language`, `Segment`, `transcribe_long`. |
+| `__all__` | list[str] | Public names: `collapse_repeats`, `ctc_greedy_decode`, `ctc_prefix_beam_search`, `ctc_prefix_beam_search_lm`, `ctc_sequence_log_prob`, `rescore_nbest`, `transducer_greedy_decode`, `transducer_beam_search`, `greedy_attention_decode`, `beam_search_attention`, `detect_language`, `sample_from_log_probs`, `sample_decode`, `Segment`, `transcribe_long`. |
 
 #### Module `asrkit.decoding.ctc`
 
@@ -1348,6 +1399,19 @@ Greedy and beam sequence-to-sequence decoding and language identification. `step
 | `beam_search_attention` | `step_fn: Callable`, `prompt: Sequence[int]`, `eos: int`, `beam_size: int = 4`, `max_len: int = 200`, `length_penalty: float = 0.0`, `suppress: Sequence[int] = ()` | list[tuple[list[int], float]] | Beam search -> `[(tokens, score), ...]` best first (`eos` excluded from `tokens`). `score = sum log P / len ** length_penalty`: `0` ranks by total log-probability (favours short outputs), `1` by the average per token. |
 | `detect_language` | `first_step_log_probs`, `language_ids: Sequence[int]` | tuple | Language identification with no separate model: leave the language token out of the prompt and compare the next-token probabilities of the language tokens -> `(best_id, {id: normalised probability})`. |
 
+#### Module `asrkit.decoding.sampling`
+
+Sampling from a language model: temperature, top-k and nucleus (top-p) sampling.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `sample_from_log_probs`, `sample_decode`. |
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `sample_from_log_probs` | `log_probs`, `rng=None`, `temperature: float = 1.0`, `top_k: int \| None = None`, `top_p: float = 1.0` | int | Draw one token id from `log_probs` `(V,)`. `temperature` rescales the distribution (`< 1` sharper, `> 1` flatter); `top_k` keeps only the `k` likeliest tokens; `top_p` keeps the smallest set of likeliest tokens whose probabilities add up to at least `top_p`. The filters are applied after the temperature, and the kept tokens are renormalised. `temperature=0` returns the arg-max. |
+| `sample_decode` | `step_fn: Callable`, `prompt: Sequence[int]`, `eos: int`, `rng=None`, `max_len: int = 200`, `temperature: float = 1.0`, `top_k: int \| None = None`, `top_p: float = 1.0`, `suppress: Sequence[int] = ()` | list[int] | Append sampled tokens until `eos` or `max_len`; returns the new tokens without `eos`. `step_fn(tokens)` gets every token so far (`prompt` included) and returns the next-token log-probabilities. `suppress` lists ids that may never be drawn. Same seed, same output. |
+
 #### Module `asrkit.decoding.longform`
 
 Runs a callback on fixed-size padded audio windows, optionally using the last segment's finish time to seek the next window.
@@ -1369,6 +1433,145 @@ Runs a callback on fixed-size padded audio windows, optionally using the last se
 | `start` | float | Start in seconds. |
 | `end` | float | End in seconds. |
 | `text` | str | Transcription of the segment. |
+
+---
+
+### Sub-package `asrkit.codec`
+
+Neural-codec building blocks: bit-rate arithmetic, vector and residual quantisation, codec training objectives, an encoder / quantiser / decoder codec model and prompted generation with a codec language model. Depends on `neural`, `features`, `gmm` and `decoding`.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `raw_bit_rate`, `bits_per_code`, `codec_frame_rate`, `codec_bit_rate`, `compression_ratio`, `n_codebooks_for_bit_rate`, `bit_rate_table`, `VQResult`, `nearest_codeword`, `vq_encode`, `vq_decode`, `vector_quantize`, `train_codebook`, `commitment_loss`, `vq_backward`, `init_ema_state`, `ema_update_codebook`, `RVQResult`, `rvq_encode`, `rvq_decode`, `rvq_commitment_loss`, `train_rvq_codebooks`, `rvq_capacity`, `sample_n_codebooks`, `select_prompt`, `ar_training_pair`, `NARExample`, `nar_training_example`, `sum_codebook_embeddings`, `codec_ar_generate`, `codec_nar_generate`, `codec_zero_shot_generate`, `CodecConfig`, `NeuralCodec`, `time_domain_loss`, `mel_spectrogram`, `multiscale_spectral_loss`, `adversarial_generator_loss`, `discriminator_loss`, `feature_matching_loss`, `combine_losses`. |
+
+#### Module `asrkit.codec.bitrate`
+
+Bit-rate arithmetic for raw audio and for codecs built from codebook indices: an index into a codebook of `K` entries costs `log2 K` bits.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `raw_bit_rate`, `bits_per_code`, `codec_frame_rate`, `codec_bit_rate`, `compression_ratio`, `n_codebooks_for_bit_rate`, `bit_rate_table`. |
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `raw_bit_rate` | `sample_rate: float`, `bits_per_sample: int = 16`, `channels: int = 1` | float | Bits per second of uncompressed PCM audio: `sample_rate * bits_per_sample * channels`. |
+| `bits_per_code` | `codebook_size: int` | float | Bits needed to name one entry of a codebook with `codebook_size` entries: `log2(codebook_size)`. |
+| `codec_frame_rate` | `sample_rate: float`, `strides: Sequence[int]` | float | Latent frames per second: `sample_rate / prod(strides)`. |
+| `codec_bit_rate` | `frame_rate: float`, `n_codebooks: int`, `codebook_size: int` | float | Bits per second of a codec: `frame_rate * n_codebooks * log2(codebook_size)`. |
+| `compression_ratio` | `raw_bps: float`, `coded_bps: float` | float | How many times smaller the coded stream is: `raw_bps / coded_bps`. |
+| `n_codebooks_for_bit_rate` | `target_bps: float`, `frame_rate: float`, `codebook_size: int` | int | Largest number of codebooks whose bit rate does not exceed `target_bps`. Raises `ValueError` when even a single codebook is above the target. |
+| `bit_rate_table` | `frame_rate: float`, `codebook_size: int`, `n_codebooks: Iterable[int]` | dict[int, float] | `{n_codebooks: bits per second}` for each entry of `n_codebooks`. |
+
+#### Module `asrkit.codec.vq`
+
+Vector quantisation: replace each vector by the index of its nearest codeword (k-means on the encoder output), with the straight-through gradient, commitment term and running-average codebook update.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `VQResult`, `nearest_codeword`, `vq_encode`, `vq_decode`, `vector_quantize`, `train_codebook`, `commitment_loss`, `vq_backward`, `init_ema_state`, `ema_update_codebook`. |
+
+**Class `VQResult`** (dataclass): Result of `vector_quantize`: `ids` `(N,)` nearest-codeword indices, `quantized` `(N, D)` the codewords, `error` `(N,)` Euclidean distances to the original vectors.
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `nearest_codeword` | `z`, `codebook` | np.ndarray | Index of the nearest codeword (Euclidean distance) for each row of `z`: `(N,)` integers. Ties go to the lowest index. `z` is `(N, D)` (or one vector `(D,)`), `codebook` `(K, D)`. |
+| `vq_encode` | `z`, `codebook` | np.ndarray | Vectors -> integer codes (alias of `nearest_codeword`). |
+| `vq_decode` | `ids`, `codebook` | np.ndarray | Integer codes -> codewords `(N, D)`: a table lookup. |
+| `vector_quantize` | `z`, `codebook` | VQResult | Quantise every row of `z`: codes, codewords and the distance to the original vectors. |
+| `train_codebook` | `X`, `size: int`, `rng=None`, `max_iter: int = 50` | np.ndarray | Fit a codebook with k-means (k-means++ start): `(size, D)` centres of the rows of `X`. |
+| `commitment_loss` | `z`, `quantized` | float | `mean_n \|\|z_n - q(z_n)\|\|^2`: how far the encoder output is from the codeword it picked. The codeword is treated as a constant (stop-gradient): only the encoder is pulled towards it. |
+| `vq_backward` | `grad_quantized`, `z`, `quantized`, `commitment_weight: float = 1.0` | np.ndarray | Gradient of the loss with respect to the encoder output `z`. Straight-through estimator: the gradient arriving at the quantised vectors (`grad_quantized`) is copied to `z` unchanged. To it is added the gradient of `commitment_weight * commitment_loss(z, quantized)` with the codewords held fixed, `commitment_weight * 2 (z - q) / N`. |
+| `init_ema_state` | `codebook` | tuple[np.ndarray, np.ndarray] | Starting state `(count, total)` for `ema_update_codebook`: `count=1` and `total=codebook`. |
+| `ema_update_codebook` | `codebook`, `ema_count`, `ema_total`, `z`, `ids`, `decay: float = 0.99`, `eps: float = 1e-08` | tuple[np.ndarray, np.ndarray, np.ndarray] | Move each codeword towards the running average of the vectors that chose it. `count_k <- decay * count_k + (1 - decay) * n_k` and `total_k <- decay * total_k + (1 - decay) * sum of the vectors assigned to k`; the new codeword is `total_k / count_k`. A codeword nobody chose keeps its position, because its count and total shrink by the same factor. Returns `(new_codebook, new_count, new_total)`; the inputs are not modified. |
+
+#### Module `asrkit.codec.rvq`
+
+Residual vector quantisation: quantise, subtract, and quantise what is left. `Q` codebooks of `K` entries store `Q * K` vectors but reach `K ** Q` points, and every stage adds `frame_rate * log2(K)` bit/s.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `RVQResult`, `rvq_encode`, `rvq_decode`, `rvq_commitment_loss`, `train_rvq_codebooks`, `rvq_capacity`, `sample_n_codebooks`. |
+
+**Class `RVQResult`** (dataclass): Result of `rvq_encode`: `ids` `(N, Q)` one code per stage, `quantized` `(N, D)` sum of the chosen codewords, `inputs` `(Q, N, D)` what each stage quantised (the vector, then the residuals), `codewords` `(Q, N, D)` the codeword each stage chose, `errors` `(Q,)` mean distance to the original after each stage.
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `rvq_encode` | `z`, `codebooks: Sequence`, `n_codebooks: int \| None = None` | RVQResult | Quantise the rows of `z` `(N, D)` (or one vector `(D,)`) with the first `n_codebooks` stages. |
+| `rvq_decode` | `ids`, `codebooks: Sequence` | np.ndarray | Codes `(N, Q)` (or `(Q,)`) -> the sum of the chosen codewords, `(N, D)`. |
+| `rvq_commitment_loss` | `result: RVQResult` | float | `sum over stages of mean_n \|\|z_c - q_c(z_c)\|\|^2` with `z_c` the input of stage `c`. Only the encoder is pulled towards the codewords (they are constants here). |
+| `train_rvq_codebooks` | `X`, `n_codebooks: int`, `codebook_size: int`, `rng=None`, `max_iter: int = 50` | list[np.ndarray] | Fit the stages one after the other with k-means: stage `q` is trained on the residuals of stages `< q`. Returns a list of `n_codebooks` arrays `(codebook_size, D)`. |
+| `rvq_capacity` | `codebook_sizes: Sequence[int]` | tuple[int, int] | `(stored_vectors, reachable_points)`: `sum(K_q)` and `prod(K_q)`. Two codebooks of 4 entries store 8 vectors but reach 16 points. |
+| `sample_n_codebooks` | `rng`, `frame_rate: float`, `codebook_size: int`, `bandwidths_bps: Sequence[float]` | int | Draw a target bit rate uniformly from `bandwidths_bps` and return how many codebooks it uses. Training with a random number of stages makes one model work at every listed bit rate. Each bandwidth must be a multiple of the cost of one codebook (`frame_rate * log2(codebook_size)`). |
+
+#### Module `asrkit.codec.losses`
+
+Training objectives of a neural audio codec as functions of plain arrays: sample closeness, multi-scale mel-energy closeness, hinge adversarial losses, discriminator feature matching. Discriminator outputs are passed in as arrays; only the commitment term has a gradient (`vq_backward`).
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `time_domain_loss`, `mel_spectrogram`, `multiscale_spectral_loss`, `adversarial_generator_loss`, `discriminator_loss`, `feature_matching_loss`, `combine_losses`. |
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `time_domain_loss` | `x`, `x_hat` | float | Mean absolute difference between the original and the reconstructed samples. |
+| `mel_spectrogram` | `x`, `sample_rate: float`, `window: int`, `n_mels: int = 64`, `hop: int \| None = None` | np.ndarray | Mel-band energies `(T, n_mels)` with an analysis window of `window` samples (hop `window / 4`). A Hann window and `n_fft=window` are used; when the window is so short that some mel filters fall between two FFT bins, those filters are given the nearest bin (see `asrkit.features.mel_filterbank`). |
+| `multiscale_spectral_loss` | `x`, `x_hat`, `sample_rate: float`, `window_exponents: Sequence[int] = range(5, 12)`, `n_mels: int = 64`, `alpha: float = 1.0` | float | Spectral distance averaged over window sizes `2 ** e` (default 32 ... 2048 samples, 7 scales). For each scale the mel-band energies `S` of the original and `S_hat` of the reconstruction are compared with `mean \|S - S_hat\| + alpha * mean (S - S_hat) ** 2`; the scales are then averaged. Several window sizes cover both fine timing (short windows) and fine frequency detail (long windows). |
+| `adversarial_generator_loss` | `d_fake` | float | Hinge loss of the generator: `mean_k mean max(0, 1 - D_k(x_hat))`. `d_fake` is the discriminator's score(s) for reconstructions: one array, or a list with one array per discriminator. The loss is 0 once every score is at least 1 (judged "real"). |
+| `discriminator_loss` | `d_real`, `d_fake` | float | Hinge loss of the discriminator: `mean_k [ mean max(0, 1 - D_k(x)) + mean max(0, 1 + D_k(x_hat)) ]`. Real audio should score at least `+1` and reconstructions at most `-1`. |
+| `feature_matching_loss` | `features_real`, `features_fake`, `eps: float = 1e-08` | float | Distance between discriminator feature maps of the original and the reconstruction. `features_*[k][l]` is the array produced by layer `l` of discriminator `k`. Each layer contributes `mean \|real - fake\| / mean \|real\|` (a relative L1 distance) and the result is the mean over all layers of all discriminators. |
+| `combine_losses` | `losses: Mapping[str, float]`, `weights: Mapping[str, float]` | float | Weighted sum `sum_name weights[name] * losses[name]`; every loss needs an explicit weight. |
+
+#### Module `asrkit.codec.model`
+
+A neural codec assembled from the encoder / decoder networks and a residual quantiser: `encode` gives integer codes `(T, Q)`, `decode` turns them back into a waveform.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `CodecConfig`, `NeuralCodec`. |
+
+**Class `CodecConfig`** (frozen dataclass): `sample_rate` in Hz, the network shape `net`, entries per codebook, and number of codebooks. Validates its fields.
+
+| Attribute | Type | Default | Description |
+|---|---|---|---|
+| `sample_rate` | int | `24000` | Sample rate in Hz. |
+| `net` | CodecNetConfig | `CodecNetConfig()` | Encoder / decoder network shape. |
+| `codebook_size` | int | `1024` | Entries per codebook (at least 2). |
+| `n_codebooks` | int | `8` | Number of residual stages. |
+
+**Class `NeuralCodec`**: Encoder, residual quantiser and decoder, with the bit-rate bookkeeping. `NeuralCodec(cfg, seed)` draws random weights and codebooks; pass `encoder`, `decoder` and `codebooks` to use existing ones.
+
+| Member | Parameters | Returns | Description |
+|---|---|---|---|
+| `__init__` | `cfg: CodecConfig = CodecConfig()`, `rng=0`, `encoder: dict \| None = None`, `decoder: dict \| None = None`, `codebooks: Sequence \| None = None` | None | Random weights and codebooks unless given; raises `ValueError` if the number of codebooks differs from `cfg.n_codebooks`. |
+| `frame_rate` (property) | none | float | Latent frames per second. |
+| `bit_rate` | `n_codebooks: int \| None = None` | float | Bits per second of the code stream for the given number of stages (default all). |
+| `raw_bit_rate` (property) | none | float | Bits per second of 16-bit PCM at this sample rate. |
+| `samples_per_frame` (property) | none | int | `prod(strides)`. |
+| `latents` | `x` | np.ndarray | Encoder output `(T, dim)` before quantisation. |
+| `encode` | `x`, `n_codebooks: int \| None = None` | np.ndarray | Waveform `(n,)` to integer codes `(ceil(n / prod(strides)), Q)`. |
+| `decode` | `ids`, `n_samples: int \| None = None` | np.ndarray | Integer codes to waveform; `n_samples` trims the padding of the last frame. |
+| `reconstruct` | `x`, `n_codebooks: int \| None = None` | np.ndarray | `decode(encode(x))` with the original length. |
+| `fit_codebooks` | `waveforms: Sequence`, `rng=None`, `max_iter: int = 30` | None | Fit every codebook with k-means on the encoder outputs, stage by stage. |
+
+#### Module `asrkit.codec.lm`
+
+Prompted generation with a codec language model (the VALL-E design): an autoregressive model samples the first codebook from phonemes and a short acoustic prompt, a non-autoregressive model fills codebooks `2 ... Q` greedily, all frames in parallel. The networks are plain functions passed by the caller.
+
+| Global variable | Type | Description |
+|---|---|---|
+| `__all__` | list[str] | Public names: `select_prompt`, `ar_training_pair`, `NARExample`, `nar_training_example`, `sum_codebook_embeddings`, `codec_ar_generate`, `codec_nar_generate`, `codec_zero_shot_generate`. |
+
+**Class `NARExample`** (NamedTuple): `NARExample(stage, previous, target)`: the 1-based codebook to predict, the known codebooks `(T, stage - 1)` and the target codes `(T,)`.
+
+| Function | Parameters | Returns | Description |
+|---|---|---|---|
+| `select_prompt` | `codes`, `frame_rate: float`, `prompt_s: float = 3.0`, `rng=None` | tuple[np.ndarray, tuple[int, int]] | Cut a random `prompt_s`-second segment out of `codes` `(T, Q)`: `(prompt, (start, stop))`. This builds the acoustic prompt of a training example from the same utterance. When the utterance is shorter than the prompt, the whole utterance is returned. |
+| `ar_training_pair` | `codes`, `sos: int`, `eos: int` | tuple[np.ndarray, np.ndarray] | Teacher-forcing pair for the autoregressive model: `(inputs, targets)` from the first codebook. `targets=c_1, ..., c_T, eos` and `inputs=sos, c_1, ..., c_T`: at every position the model sees the codes so far and must produce the next one, and finally the end token. Any prefix of an utterance thereby acts as the prompt for the rest. `sos` and `eos` must not be valid code ids. |
+| `nar_training_example` | `codes`, `rng=None` | NARExample | Pick a random codebook `i` in `[2, Q]` and return its inputs and target for the parallel model. |
+| `sum_codebook_embeddings` | `codes`, `tables: Sequence` | np.ndarray | Input vectors of the parallel model: add up the embeddings of the known codebooks. `codes` is `(T, P)` (`P` known codebooks) and `tables[q]` the embedding table `(K, D)` of codebook `q`; the result `(T, D)` is `sum_q tables[q][codes[:, q]]`. |
+| `codec_ar_generate` | `ar_step_fn: Callable`, `phonemes: Sequence[int]`, `prompt_first_codes: Sequence[int]`, `eos: int`, `rng=None`, `max_len: int = 1500`, `temperature: float = 1.0`, `top_k: int \| None = None`, `top_p: float = 1.0` | np.ndarray | Sample first-codebook codes until `eos`. `ar_step_fn(phonemes, codes_so_far) -> log_probs` over the `K` codes plus `eos` (shape `(K + 1,)` with `eos=K` by convention); `codes_so_far` starts as the prompt's first-codebook codes and grows by one per step. Returns the generated codes only (prompt and `eos` excluded). |
+| `codec_nar_generate` | `nar_step_fn: Callable`, `phonemes: Sequence[int]`, `prompt_codes`, `first_codes` | np.ndarray | Fill in codebooks `2 ... Q` greedily, one codebook at a time, all frames in parallel. `nar_step_fn(stage, phonemes, prompt_codes, previous)` returns log-probabilities `(T, K)` for the codebook `stage` (1-based) of every frame, given the full prompt `(T_p, Q)` and the already known codebooks `previous` `(T, stage - 1)`. `Q` is the number of codebooks of the prompt. Returns the complete codes `(T, Q)` of the generated speech. |
+| `codec_zero_shot_generate` | `ar_step_fn: Callable`, `nar_step_fn: Callable`, `phonemes: Sequence[int]`, `prompt_phonemes: Sequence[int]`, `prompt_codes`, `eos: int`, `rng=None`, `max_len: int = 1500`, `temperature: float = 1.0`, `top_k: int \| None = None`, `top_p: float = 1.0` | np.ndarray | Say `phonemes` in the voice of `prompt_codes`: returns the codes `(T, Q)` of the new speech. The model is shown the prompt's phonemes followed by the new phonemes, plus the prompt's codes, and continues the codes: first codebook by sampling, the others by arg-max. Decode the result with the codec decoder to get a waveform (the prompt itself is not part of the output). |
 
 ---
 
@@ -1555,7 +1758,7 @@ Numerically stable log-domain operations and direct WAV format helpers.
 
 | Global variable | Type | Description |
 |---|---|---|
-| `__all__` | list[str] | Public names: `NEG_INF`, `log_normalize`, `logsumexp`, `normalize_rows`, `safe_log`. |
+| `__all__` | list[str] | Public names: `NEG_INF`, `best_path_share`, `log_normalize`, `logsumexp`, `normalize_rows`, `safe_log`. |
 
 #### Module `asrkit.utils.logmath`
 
@@ -1571,6 +1774,7 @@ Numerically safe log-domain arithmetic.
 | `logsumexp` | `a`, `axis=None`, `keepdims=False` | float or np.ndarray | Stable `log(sum(exp(a)))`. Subtracts the largest term before exponentiating so nothing underflows. If every term is `-inf` the result is `-inf` (not NaN). |
 | `log_normalize` | `log_p`, `axis=-1` | np.ndarray | Normalise log-weights so that `exp` of them sums to 1 along `axis`. |
 | `normalize_rows` | `M`, `axis=-1` | np.ndarray | Divide by the sum along `axis` (rows that sum to 0 are left as 0). |
+| `best_path_share` | `log_total`, `log_best` | float | Share of the total probability that the single best path carries: `exp(log_best - log_total)`. `log_total` is the log of the sum over all paths (forward score) and `log_best` the log of the largest single path (Viterbi score), so the result lies in `[0, 1]`: `1` means one path explains everything, small values mean the probability is spread over many paths. |
 
 #### Module `asrkit.utils.io`
 

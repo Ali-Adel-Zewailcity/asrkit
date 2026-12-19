@@ -7,8 +7,9 @@ reasoning and the details.
 ## 1. What belongs in this package
 
 asrkit provides **general-purpose building blocks for automatic speech recognition**: audio I/O and
-preprocessing, signal analysis, feature extraction, text handling, data pipelines, classical models
-(HMM/GMM), decoding and evaluation. Each piece is a small, reusable, framework-agnostic function or class.
+preprocessing, signal analysis, feature extraction, text handling, data pipelines, classical and hybrid models
+(HMM/GMM, DNN-HMM), CTC / transducer objectives, forward-pass network blocks, decoding, evaluation and
+neural-codec building blocks. Each piece is a small, reusable, framework-agnostic function or class.
 
 Good contributions: new features/augmentations/decoders/metrics, new acoustic-model back-ends, bug fixes,
 performance improvements, better docs and tests.
@@ -41,12 +42,13 @@ asrkit/
 ├── sequence/        CTC / transducer lattices, losses, gradients, alignments    -> utils
 ├── hmm/             HMM algorithms, forced alignment                            -> utils
 ├── gmm/             Gaussians, k-means, mixtures                                -> utils
-├── decoding/        CTC (greedy, beam, LM fusion), transducer, attention, long-form -> utils, sequence
-├── neural/          forward-pass conv / attention / LSTM / Conformer / transducer nets -> utils, sequence
+├── decoding/        CTC (greedy, beam, LM fusion), transducer, attention, sampling, long-form -> utils, sequence
+├── neural/          forward-pass conv / attention / LSTM / Conformer / transducer / codec nets -> utils, sequence
 ├── audio/           I/O, preprocessing, VAD, augmentation                       -> dsp
 ├── features/        spectral features, FrontEnd, normalisation, SpecAugment     -> audio, dsp, config
 ├── data/            manifests, datasets, batching, weak-supervision filtering   -> audio, text
-├── acoustic/        GMM-HMM, recogniser, scorer protocols                       -> hmm, gmm, utils
+├── acoustic/        GMM-HMM, hybrid DNN-HMM scorer, recogniser, scorer protocols -> hmm, gmm, utils
+├── codec/           bit rates, VQ / RVQ, codec losses, codec model, codec-LM generation -> neural, decoding, features, gmm, utils
 ├── experiments/     robustness sweeps                                           -> dsp, evaluation
 └── visualization.py optional plots (matplotlib imported lazily)
 ```
@@ -142,6 +144,18 @@ class is needed. Validate against a brute-force or reference implementation on s
 **Add a training objective**: put the lattice and loss in `sequence/`, in the log domain, with a gradient function
 checked against finite differences and a brute-force reference for small sizes. It takes log-probabilities or
 logits as plain arrays, never a framework tensor.
+
+**Add a codec component**: put quantisers, bit-rate arithmetic, losses and codec-token generation in `codec/`.
+Losses take plain arrays (a discriminator's scores and feature maps are inputs, not classes). Generation
+functions take plain callables for the networks (`ar_step_fn`, `nar_step_fn`). Test against a hand-worked example
+(e.g. one vector through two codebooks), a brute-force nearest codeword, finite differences for any gradient, and
+length/shape rules of the networks. Convolutional codec networks stay in `neural/codec_nets.py`.
+
+**Add a hybrid-model scorer**: implement `log_likelihoods(X) -> (T, S)` (see `acoustic/hybrid.py`); the posterior
+-> scaled-likelihood conversion happens there, the HMM algorithms stay unchanged.
+
+**Add a sampler**: put it in `decoding/sampling.py`; take an `rng`, accept `step_fn(tokens) -> log_probs`, and test the
+sampled frequencies against the distribution with a fixed seed.
 
 **Add a network block**: put it in `neural/` as a pure function of arrays and a parameter dict (forward pass only,
 `init_*` helpers take an `rng`). Test shapes, causality / masking behaviour and invariances; no training code.

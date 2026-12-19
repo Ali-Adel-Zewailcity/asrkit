@@ -11,12 +11,13 @@ hmm         HMM forward/backward, Viterbi, Baum-Welch, forced alignment
 gmm         Gaussian mixtures, k-means, EM
 acoustic    GMM-HMM word/phone models and an isolated-word recogniser
 sequence    CTC and transducer lattices, losses, gradients, alignments
-neural      forward-pass encoder blocks: conv, attention, LSTM, Conformer, transducer networks
-decoding    CTC (greedy, beam, language-model fusion), transducer, attention and long-form decoding
+neural      forward-pass encoder blocks: conv, attention, LSTM, Conformer, transducer and codec networks
+decoding    CTC (greedy, beam, language-model fusion), transducer, attention, sampling and long-form decoding
+codec       neural-codec building blocks: bit rates, vector / residual quantisation, losses, codec language-model generation
 evaluation  WER / CER and error analysis
 experiments robustness sweeps (sample-rate / bit-depth degradation)
 """
-from . import (acoustic, audio, config, data, decoding, dsp, evaluation, experiments, features, gmm, hmm,
+from . import (acoustic, audio, codec, config, data, decoding, dsp, evaluation, experiments, features, gmm, hmm,
                linguistics, neural, sequence, text, utils)
 from .features import FrontEnd, FrontEndConfig
 from .hmm import HMM, DiscreteHMM, forward, viterbi, forward_backward
